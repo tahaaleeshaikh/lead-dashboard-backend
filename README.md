@@ -14,6 +14,7 @@ npm run dev               # http://localhost:4000
 
 ### Database
 
+
 Either paste a MongoDB Atlas connection string into `MONGODB_URI`, or for local work run `npm run dev:db`
 (a local MongoDB with no install, data in `.mongo-data`) and use `MONGODB_URI=mongodb://127.0.0.1:27017/leadscope`.
 
