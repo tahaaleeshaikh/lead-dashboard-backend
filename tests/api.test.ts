@@ -22,7 +22,7 @@ vi.mock('../src/jobs/queue.js', () => ({
 }));
 
 /** API keys come from the server environment; tests change them like a deployment would. */
-function setServerKey(name: 'GOOGLE_PLACES_API_KEY' | 'PAGESPEED_API_KEY' | 'ANTHROPIC_API_KEY', value: string | undefined) {
+function setServerKey(name: 'GOOGLE_PLACES_API_KEY' | 'SERPER_API_KEY' | 'PAGESPEED_API_KEY' | 'ANTHROPIC_API_KEY', value: string | undefined) {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
   resetEnvCache();
@@ -36,6 +36,7 @@ let bob: ApiClient;
 // ---- Google Places stub (everything else uses the real fetch) ----
 const realFetch = globalThis.fetch;
 let placesCalls = 0;
+let serperCalls = 0;
 const PAGES: Record<string, unknown> = {
   first: {
     places: Array.from({ length: 20 }, (_, i) => ({
@@ -73,6 +74,26 @@ beforeAll(async () => {
       }
       const body = JSON.parse(String(init?.body));
       return new Response(JSON.stringify(PAGES[body.pageToken ?? 'first']), { status: 200 });
+    }
+    if (url === 'https://google.serper.dev/places') {
+      serperCalls++;
+      if ((init?.headers as Record<string, string>)['X-API-KEY'] === 'BAD_SERPER') {
+        return new Response(JSON.stringify({ message: 'Unauthorized.', statusCode: 403 }), { status: 403 });
+      }
+      const body = JSON.parse(String(init?.body));
+      const places =
+        body.page === 1
+          ? Array.from({ length: 10 }, (_, i) => ({
+              title: `Serper Clinic ${i}`,
+              address: `Road ${i}`,
+              website: `https://serper${i}.example/`,
+              phoneNumber: '0300 0000000',
+              rating: 4.5,
+              ratingCount: 12,
+              cid: `c${i}`,
+            }))
+          : [];
+      return new Response(JSON.stringify({ places }), { status: 200 });
     }
     return realFetch(input, init);
   });
@@ -172,7 +193,7 @@ describe('settings and API keys', () => {
 
   it('reads API keys from the server environment and only ever returns the last 4 characters', async () => {
     const r = await alice.get('/settings');
-    expect(r.body.data.keys.places).toEqual({ set: true, masked: '••••••••wxyz', envVar: 'GOOGLE_PLACES_API_KEY' });
+    expect(r.body.data.keys.places).toEqual({ set: true, masked: '••••••••wxyz', envVar: 'GOOGLE_PLACES_API_KEY or SERPER_API_KEY' });
     expect(r.body.data.keys.ai.masked).toBe('••••••••abcd');
     expect(r.body.data.keys.pagespeed).toEqual({ set: false, masked: null, envVar: 'PAGESPEED_API_KEY' });
     expect(JSON.stringify(r.body)).not.toContain('AIzaSyGoodKey');
@@ -513,6 +534,30 @@ describe('lead finder (Google Places)', () => {
     setServerKey('GOOGLE_PLACES_API_KEY', 'AIzaSyGoodKey1234567890wxyz');
     expect(r.status).toBe(400);
     expect(r.body.error.code).toBe('INVALID_API_KEY');
+  });
+
+  it('uses Serper.dev when only SERPER_API_KEY is set', async () => {
+    setServerKey('GOOGLE_PLACES_API_KEY', undefined);
+    setServerKey('SERPER_API_KEY', 'serper-good-key');
+    serperCalls = 0;
+    try {
+      const r = await bob.post('/searches', body({ city: 'Hyderabad', count: 10 }));
+      expect(r.status).toBe(201);
+      expect(r.body.data.results).toHaveLength(10);
+      expect(r.body.data.results[0]).toMatchObject({ placeId: 'c0', businessName: 'Serper Clinic 0', phone: '0300 0000000', websiteUrl: 'https://serper0.example/' });
+      expect(serperCalls).toBe(1);
+
+      const test = await alice.post('/settings/keys/test', { name: 'places' });
+      expect(test.body.data.message).toMatch(/Serper API key works/);
+
+      setServerKey('SERPER_API_KEY', 'BAD_SERPER');
+      const bad = await bob.post('/searches', body({ city: 'Sukkur' }));
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.code).toBe('INVALID_API_KEY');
+    } finally {
+      setServerKey('SERPER_API_KEY', undefined);
+      setServerKey('GOOGLE_PLACES_API_KEY', 'AIzaSyGoodKey1234567890wxyz');
+    }
   });
 });
 

@@ -4,7 +4,8 @@ import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { PlacesCache } from '../models/search.js';
-import { mapGoogleError } from './keyTest.service.js';
+import { mapGoogleError, mapSerperError } from './keyTest.service.js';
+import { placesProvider } from './settings.service.js';
 import { assertBudget, recordUsage } from './usage.service.js';
 
 export interface RawPlace {
@@ -48,7 +49,53 @@ export async function hasCachedQuery(query: string): Promise<boolean> {
   return !!(await PlacesCache.exists({ key: cacheKey(query), expiresAt: { $gt: new Date() } }));
 }
 
+interface SerperPlace {
+  title?: string;
+  address?: string;
+  rating?: number;
+  ratingCount?: number;
+  phoneNumber?: string;
+  website?: string;
+  cid?: string;
+  placeId?: string;
+}
+
+/** Serper.dev Places search. The "page token" is simply the next page number. */
+async function fetchSerperPage(apiKey: string, query: string, pageToken?: string): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
+  const page = pageToken ? Number(pageToken) : 1;
+  let res: Response;
+  try {
+    res = await fetch('https://google.serper.dev/places', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-API-KEY': apiKey },
+      body: JSON.stringify({ q: query, page }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    logger.warn({ err }, 'Serper request failed');
+    throw new AppError(502, 'EXTERNAL_API_ERROR', 'Could not reach Serper. Check your internet connection and try again.');
+  }
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw mapSerperError(res.status, json?.message ?? '');
+  }
+  const json = (await res.json()) as { places?: SerperPlace[] };
+  const places: RawPlace[] = (json.places ?? [])
+    .map((p) => ({
+      id: p.placeId ?? p.cid ?? '',
+      displayName: { text: p.title },
+      formattedAddress: p.address,
+      websiteUri: p.website,
+      nationalPhoneNumber: p.phoneNumber,
+      rating: p.rating,
+      userRatingCount: p.ratingCount,
+    }))
+    .filter((p) => p.id);
+  return { places, nextPageToken: places.length > 0 ? String(page + 1) : undefined };
+}
+
 async function fetchPage(apiKey: string, query: string, pageToken?: string): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
+  if (placesProvider()?.provider === 'serper') return fetchSerperPage(apiKey, query, pageToken);
   let res: Response;
   try {
     res = await fetch('https://places.googleapis.com/v1/places:searchText', {

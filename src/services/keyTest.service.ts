@@ -1,7 +1,7 @@
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import type { KeyName } from '../models/settings.js';
-import { aiProvider } from './settings.service.js';
+import { aiProvider, placesProvider } from './settings.service.js';
 
 interface GoogleError {
   error?: { code?: number; message?: string; status?: string };
@@ -27,6 +27,15 @@ export function mapGoogleError(status: number, json: GoogleError | null, service
   return new AppError(502, 'EXTERNAL_API_ERROR', `${service} returned an error (${status}). ${message}`.trim());
 }
 
+/** Maps a failed Serper.dev response to a clear error for the user. */
+export function mapSerperError(status: number, message: string): AppError {
+  if (status === 401 || status === 403) return new AppError(400, 'INVALID_API_KEY', 'The Serper API key is not valid.');
+  if (status === 429 || /credit/i.test(message)) {
+    return new AppError(429, 'QUOTA_EXCEEDED', 'Serper credits or rate limit exceeded. Check your balance on serper.dev.');
+  }
+  return new AppError(502, 'EXTERNAL_API_ERROR', `Serper returned an error (${status}). ${message}`.trim());
+}
+
 async function readJson(res: Response): Promise<GoogleError | null> {
   try {
     return (await res.json()) as GoogleError;
@@ -48,6 +57,16 @@ async function testAi(key: string): Promise<string> {
 }
 
 async function testPlaces(key: string): Promise<string> {
+  if (placesProvider()?.provider === 'serper') {
+    const res = await fetch('https://google.serper.dev/places', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-API-KEY': key },
+      body: JSON.stringify({ q: 'coffee shop in London' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw mapSerperError(res.status, ((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? '');
+    return 'Serper API key works.';
+  }
   const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.id' },
