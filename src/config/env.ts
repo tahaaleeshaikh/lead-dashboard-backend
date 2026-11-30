@@ -21,6 +21,8 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   /** Third-party API keys live ONLY here (server environment), never in the browser or the database. */
   GOOGLE_PLACES_API_KEY: optionalKey,
+  /** Serper.dev key. Used for the Lead Finder when GOOGLE_PLACES_API_KEY is not set. */
+  SERPER_API_KEY: optionalKey,
   PAGESPEED_API_KEY: optionalKey,
   OPENAI_API_KEY: optionalKey,
   ANTHROPIC_API_KEY: optionalKey,

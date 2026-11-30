@@ -7,10 +7,20 @@ import { testKey } from './keyTest.service.js';
 
 /** API keys are read from the server environment only (backend/.env). */
 export const KEY_ENV_VARS: Record<KeyName, string> = {
-  places: 'GOOGLE_PLACES_API_KEY',
+  places: 'GOOGLE_PLACES_API_KEY or SERPER_API_KEY',
   pagespeed: 'PAGESPEED_API_KEY',
   ai: 'OPENAI_API_KEY or ANTHROPIC_API_KEY',
 };
+
+export type PlacesProvider = 'google' | 'serper';
+
+/** Which business search service is used and its key. Google Places wins when its key exists, otherwise Serper.dev. */
+export function placesProvider(): { provider: PlacesProvider; key: string } | null {
+  const e = env();
+  if (e.GOOGLE_PLACES_API_KEY) return { provider: 'google', key: e.GOOGLE_PLACES_API_KEY };
+  if (e.SERPER_API_KEY) return { provider: 'serper', key: e.SERPER_API_KEY };
+  return null;
+}
 
 export type AiProvider = 'openai' | 'anthropic';
 
@@ -51,7 +61,8 @@ export interface SettingsView {
 export function getKey(name: KeyName): string | null {
   const e = env();
   if (name === 'ai') return aiProvider()?.key ?? null;
-  return (name === 'places' ? e.GOOGLE_PLACES_API_KEY : e.PAGESPEED_API_KEY) ?? null;
+  if (name === 'places') return placesProvider()?.key ?? null;
+  return e.PAGESPEED_API_KEY ?? null;
 }
 
 export function requireKey(name: KeyName, label: string): string {
