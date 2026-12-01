@@ -77,6 +77,14 @@ const leadSchema = new Schema(
               default: undefined,
             },
             feedbackSummary: { type: String },
+            features: {
+              type: [new Schema({ name: { type: String, required: true }, note: { type: String } }, { _id: false })],
+              default: undefined,
+            },
+            whatsNew: { type: String },
+            /** First published in the store */
+            releasedAt: { type: Date },
+            confirmedByUser: { type: Boolean },
             checkedAt: { type: Date },
           },
           { _id: false },
@@ -84,6 +92,13 @@ const leadSchema = new Schema(
       ],
       default: [],
     },
+    /** What kind of website: landing page, app landing page, full website or web app (from contact discovery) */
+    siteType: { type: String, enum: ['', 'landing', 'app_landing', 'website', 'webapp'], default: '' },
+    siteTypeReasons: { type: [String], default: [] },
+    /** Different pages linked from the home page */
+    sitePages: { type: Number },
+    /** "store:appId" of apps the owner said are not this business's; never added again */
+    rejectedApps: { type: [String], default: [] },
     /** Automatic contact discovery: '' = never run */
     contactsStatus: { type: String, enum: ['', 'running', 'done', 'failed'], default: '' },
     contactsCheckedAt: { type: Date },
@@ -114,6 +129,7 @@ const leadSchema = new Schema(
 leadSchema.index({ userId: 1, domain: 1 }, { unique: true });
 leadSchema.index({ userId: 1, placeId: 1 }, { unique: true, partialFilterExpression: { placeId: { $type: 'string' } } });
 leadSchema.index({ userId: 1, status: 1 });
+leadSchema.index({ userId: 1, siteType: 1 });
 leadSchema.index({ userId: 1, createdAt: -1 });
 
 export type LeadDoc = InferSchemaType<typeof leadSchema>;

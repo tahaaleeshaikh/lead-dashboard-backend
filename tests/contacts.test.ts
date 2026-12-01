@@ -210,3 +210,56 @@ describe('report app section', () => {
     expect(html).toContain('Text on the menu screen is very small.');
   });
 });
+
+describe('app features, What\'s new and more reviews', () => {
+  it('reads reviews from the Play review endpoint answer', async () => {
+    const { parsePlayReviews } = await import('../src/services/apps.service.js');
+    const inner = JSON.stringify([[['id1', ['A'], 1, null, 'Crashes on login'], ['id2', ['B'], 5, null, 'Great']], [null, 'NEXT_TOKEN']]);
+    const body = `)]}'\n\n${JSON.stringify([['wrb.fr', 'UsvDTd', inner, null, null, null, 'generic']])}\n`;
+    expect(parsePlayReviews(body)).toEqual({ reviews: [{ rating: 1, text: 'Crashes on login' }, { rating: 5, text: 'Great' }], next: 'NEXT_TOKEN' });
+    expect(parsePlayReviews('garbage')).toEqual({ reviews: [] });
+  });
+
+  it('reads the description and What\'s new from a Play page', async () => {
+    const { parsePlayPage } = await import('../src/services/apps.service.js');
+    const html = `<div data-g-id="description" class="x">Order online &amp; book a table.<br>Earn loyalty points.</div>
+      <h2>What’s new</h2><div itemprop="description">Fixed a crash at checkout.</div>`;
+    const p = parsePlayPage(html);
+    expect(p.description).toBe('Order online & book a table.\nEarn loyalty points.');
+    expect(p.whatsNew).toBe('Fixed a crash at checkout.');
+  });
+
+  it('drops features the store text never mentions', async () => {
+    const { verifiedFeatures } = await import('../src/services/apps.service.js');
+    const text = 'Order online for delivery, book a table, and earn loyalty points.';
+    const out = verifiedFeatures([{ name: 'Online ordering' }, { name: 'Table booking' }, { name: 'Loyalty points' }, { name: 'Live chat with chef' }], text);
+    expect(out.map((f) => f.name)).toEqual(['Online ordering', 'Table booking', 'Loyalty points']);
+  });
+});
+
+describe('website type', () => {
+  const page = (body: string) => `<html><body>${body}</body></html>`;
+  it('calls a site with a login or cart a web app', async () => {
+    const { classifySite } = await import('../src/services/contacts.service.js');
+    expect(classifySite(page('<a href="/menu">Menu</a><a href="/login">Log in</a>'), 'https://a.example/', 0)).toMatchObject({ type: 'webapp', reasons: ['Has a login or sign-up on its own site'] });
+    expect(classifySite(page('<button>Add to cart</button>'), 'https://a.example/', 0).type).toBe('webapp');
+    expect(classifySite(page('<form><input type="password"></form>'), 'https://a.example/', 0).type).toBe('webapp');
+    // ordering through someone else's site (Foodpanda) does not make it a web app
+    expect(classifySite(page('<a href="https://www.foodpanda.pk/restaurant/x">Order online</a>'), 'https://a.example/', 0).type).toBe('landing');
+  });
+
+  it('tells a landing page, an app landing page and a full website apart', async () => {
+    const { classifySite } = await import('../src/services/contacts.service.js');
+    const landing = classifySite(page('<a href="#about">About</a><a href="/contact">Contact</a><a href="tel:123">Call</a><a href="/menu.pdf">Menu</a>'), 'https://a.example/', 0);
+    expect(landing).toEqual({ type: 'landing', pages: 1, reasons: ['Only 1 other page linked from the home page'] });
+    expect(classifySite(page('<a href="#x">x</a>'), 'https://a.example/', 2)).toMatchObject({ type: 'app_landing', reasons: ['Everything is on one page', 'Links to its app in the App Store or Google Play'] });
+    const site = classifySite(page(['menu', 'about', 'branches', 'contact', 'catering'].map((p) => `<a href="https://www.a.example/${p}/">${p}</a>`).join('')), 'https://a.example/', 0);
+    expect(site).toMatchObject({ type: 'website', pages: 5 });
+  });
+
+  it('reads the first release date from a Play page', async () => {
+    const { parsePlayPage } = await import('../src/services/apps.service.js');
+    const p = parsePlayPage('x ["Nov 30, 2026",[1796048890,0]] y ["Nov 19, 2013",[1384886341,0]]');
+    expect(p.releasedAt?.toISOString().slice(0, 10)).toBe('2013-11-19');
+  });
+});

@@ -23,6 +23,7 @@ const listSchema = pagination.extend({
   healthMin: z.coerce.number().min(0).max(100).optional(),
   healthMax: z.coerce.number().min(0).max(100).optional(),
   hasEmail: bool.optional(),
+  siteType: z.enum(['landing', 'app_landing', 'website', 'webapp']).optional(),
   sort: z.enum(['createdAt', 'businessName', 'healthScore', 'leadScore', 'issueCount', 'status', 'lastActivityAt']).default('createdAt'),
   order: z.enum(['asc', 'desc']).default('desc'),
 });

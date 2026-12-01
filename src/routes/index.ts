@@ -67,6 +67,7 @@ api.get('/screenshots/:id/file', audits.screenshotFile);
 api.post('/audits/:id/explain', auditLimiter, outreach.explainAudit);
 api.get('/audits/:id/ai', outreach.aiStatus);
 api.post('/leads/:id/contacts', auditLimiter, outreach.findContacts);
+api.post('/leads/:id/apps/decision', outreach.decideApp);
 api.post('/leads/:id/report', auditLimiter, outreach.createReport);
 api.get('/leads/:id/reports', outreach.listLeadReports);
 api.get('/reports', outreach.listReports);

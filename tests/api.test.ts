@@ -606,3 +606,45 @@ describe('unknown routes', () => {
     expect(r.headers.get('x-powered-by')).toBeNull();
   });
 });
+
+describe('owner decisions on apps found by name', () => {
+  it('confirms an app (it then counts for reports) or removes it for good', async () => {
+    const created = await alice.post('/leads', { businessName: 'Apps Co', websiteUrl: 'https://apps-co.example/' });
+    const id = created.body.data.id;
+    await Lead.updateOne(
+      { _id: id },
+      {
+        $set: {
+          apps: [
+            { store: 'apple', appId: '111', url: 'https://apps.apple.com/app/id111', match: 'possible', name: 'Apps Co', available: true, problems: [] },
+            { store: 'google', appId: 'com.other', url: 'https://play.google.com/store/apps/details?id=com.other', match: 'possible', name: 'Apps Co Other', available: true, problems: [] },
+          ],
+        },
+      },
+    );
+    const ok = await alice.post(`/leads/${id}/apps/decision`, { store: 'apple', appId: '111', decision: 'confirm' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.apps.find((a: { appId: string }) => a.appId === '111')).toMatchObject({ match: 'confirmed', confirmedByUser: true });
+
+    const no = await alice.post(`/leads/${id}/apps/decision`, { store: 'google', appId: 'com.other', decision: 'reject' });
+    expect(no.body.data.apps.map((a: { appId: string }) => a.appId)).toEqual(['111']);
+    expect(no.body.data.rejectedApps).toEqual(['google:com.other']);
+
+    expect((await alice.post(`/leads/${id}/apps/decision`, { store: 'google', appId: 'nope', decision: 'confirm' })).status).toBe(404);
+    expect((await alice.post(`/leads/${id}/apps/decision`, { store: 'web', appId: '1', decision: 'confirm' })).status).toBe(422);
+    expect((await bob.post(`/leads/${id}/apps/decision`, { store: 'apple', appId: '111', decision: 'reject' })).status).toBe(404); // not bob's lead
+  });
+});
+
+describe('website type filter', () => {
+  it('filters leads by the kind of website', async () => {
+    const a = (await alice.post('/leads', { businessName: 'Landing Co', websiteUrl: 'https://landing-co.example/' })).body.data.id;
+    const b = (await alice.post('/leads', { businessName: 'Shop Co', websiteUrl: 'https://shop-co.example/' })).body.data.id;
+    await Lead.updateOne({ _id: a }, { $set: { siteType: 'landing' } });
+    await Lead.updateOne({ _id: b }, { $set: { siteType: 'webapp' } });
+    const r = await alice.get('/leads?siteType=webapp&pageSize=100');
+    expect(r.status).toBe(200);
+    expect(r.body.data.map((l: { id: string }) => l.id)).toEqual([b]);
+    expect((await alice.get('/leads?siteType=blog')).status).toBe(422);
+  });
+});

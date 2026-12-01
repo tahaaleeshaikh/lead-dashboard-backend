@@ -160,6 +160,69 @@ export function extractOwners(html: string): OwnerCandidate[] {
   return [...out.values()].slice(0, 3);
 }
 
+export type SiteType = 'landing' | 'app_landing' | 'website' | 'webapp';
+
+export interface SiteKind {
+  type: SiteType;
+  /** Plain reasons shown to the user, for example "Has a login / sign-up" */
+  reasons: string[];
+  /** Different pages the home page links to */
+  pages: number;
+}
+
+const AUTH_PATH = /\/(log-?in|sign-?in|sign-?up|register|account|my-account|dashboard|profile|auth)(\/|$|\?)/i;
+const AUTH_TEXT = /^(log ?in|sign ?in|sign ?up|register|create (an )?account|my account)$/i;
+const COMMERCE_PATH = /\/(cart|checkout|basket|order-?online|online-?order|shop|store|products?)(\/|$|\?)/i;
+const COMMERCE_TEXT = /^(add to cart|add to bag|checkout|view cart|cart|order online|order now|buy now|shop now)$/i;
+const ASSET = /\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|mp4|mp3)$/i;
+
+/**
+ * Pure: what kind of website the home page shows. A web app lets visitors log in or buy on the site
+ * itself; a landing page links to three pages or fewer (an app landing page also links to its app);
+ * anything with more pages is a full website.
+ */
+export function classifySite(html: string, pageUrl: string, appLinks: number): SiteKind {
+  const $ = cheerio.load(html);
+  const base = new URL(pageUrl);
+  const paths = new Set<string>();
+  let auth = $('input[type="password"]').length > 0;
+  let commerce = false;
+  $('a[href], button').each((_, el) => {
+    const label = $(el).text().replace(/\s+/g, ' ').trim();
+    const href = $(el).attr('href');
+    let url: URL | null = null;
+    if (href) {
+      try {
+        url = new URL(href, base);
+      } catch {
+        url = null;
+      }
+    }
+    const own = url ? url.hostname.replace(/^www\./, '') === base.hostname.replace(/^www\./, '') : !href;
+    if (own) {
+      if (AUTH_TEXT.test(label) || (url && AUTH_PATH.test(url.pathname))) auth = true;
+      if (COMMERCE_TEXT.test(label) || (url && COMMERCE_PATH.test(url.pathname))) commerce = true;
+    }
+    if (url && own && /^https?:$/.test(url.protocol) && !ASSET.test(url.pathname)) {
+      const path = url.pathname.replace(/\/+$/, '') || '/';
+      if (path !== '/') paths.add(path.toLowerCase());
+    }
+  });
+
+  const pages = paths.size;
+  const reasons: string[] = [];
+  if (auth) reasons.push('Has a login or sign-up on its own site');
+  if (commerce) reasons.push('Takes orders or payments on its own site (cart, checkout or online ordering)');
+  if (auth || commerce) return { type: 'webapp', reasons, pages };
+  if (pages <= 3) {
+    reasons.push(pages === 0 ? 'Everything is on one page' : `Only ${pages} other ${pages === 1 ? 'page' : 'pages'} linked from the home page`);
+    if (appLinks > 0) reasons.push('Links to its app in the App Store or Google Play');
+    return { type: appLinks > 0 ? 'app_landing' : 'landing', reasons, pages };
+  }
+  reasons.push(`${pages} pages linked from the home page`);
+  return { type: 'website', reasons, pages };
+}
+
 export interface PageContacts {
   phones: string[];
   whatsappUrls: string[];
@@ -276,6 +339,8 @@ export interface ContactResult {
   socials: Socials;
   apps: AppLink[];
   owners: OwnerCandidate[];
+  /** What kind of website it is (null when the home page could not be read) */
+  site: SiteKind | null;
 }
 
 const MAX_PAGES = 7;
@@ -315,6 +380,8 @@ export async function discoverContacts(websiteUrl: string, domain: string): Prom
 
   const mxOk = await hasMx(domain);
   let rendered = 0;
+  let homeHtml: string | null = null;
+  let homeUrl = `${origin}/`;
   for (let i = 0; i < queue.length && pagesChecked.length < MAX_PAGES; i++) {
     const url = queue[i]!;
     if (seen.has(pageKey(url))) continue;
@@ -348,6 +415,8 @@ export async function discoverContacts(websiteUrl: string, domain: string): Prom
       for (const o of extractOwners(html)) if (!owners.has(o.name.toLowerCase())) owners.set(o.name.toLowerCase(), o);
 
       if (i === 0) {
+        homeHtml = html;
+        homeUrl = r.url || url;
         // Pages the home page links to come first, then the usual paths.
         for (const p of [...c.contactPages, ...CONTACT_PATHS.map((x) => `${origin}${x}`)]) if (!queue.some((q) => pageKey(q) === pageKey(p))) queue.push(p);
       }
@@ -373,6 +442,7 @@ export async function discoverContacts(websiteUrl: string, domain: string): Prom
     socials,
     apps: [...apps.values()],
     owners: ownerList,
+    site: homeHtml ? classifySite(homeHtml, homeUrl, apps.size) : null,
   };
 }
 
@@ -399,10 +469,14 @@ export async function findLeadContacts(userId: Types.ObjectId, leadId: Types.Obj
   try {
     result = await discoverContacts(lead.websiteUrl, domain);
     const country = countryCode(lead.country) ?? 'us';
-    // Apps the website links to; when there are none, search the stores by the business name.
-    const candidates = result.apps.length
-      ? result.apps.map((a) => ({ ...a, match: 'linked' as const }))
-      : await findAppsByName({ businessName: lead.businessName, domain, country, userId, leadId });
+    const key = (a: { store: string; appId: string }) => `${a.store}:${a.appId}`;
+    const rejected = new Set<string>(lead.rejectedApps ?? []);
+    const userConfirmed = new Set((lead.apps ?? []).filter((a) => a.confirmedByUser).map(key));
+    // Apps the website links to, plus separate apps found in the stores by the business name.
+    const linked = result.apps.filter((a) => !rejected.has(key(a))).map((a) => ({ ...a, match: 'linked' as const }));
+    const byName = await findAppsByName({ businessName: lead.businessName, domain, country, userId, leadId, skip: new Set([...rejected, ...linked.map(key)]) });
+    // An app the owner already confirmed stays confirmed.
+    const candidates = [...linked, ...byName].map((a) => (userConfirmed.has(key(a)) ? { ...a, match: 'confirmed' as const, confirmedByUser: true } : a));
     apps = await auditApps(candidates, { country, domain, ai: aiAvailable() ? { userId, leadId } : null });
   } catch (e) {
     await Lead.updateOne({ _id: leadId }, { $set: { contactsStatus: 'failed', contactsCheckedAt: new Date() } });
@@ -428,7 +502,12 @@ export async function findLeadContacts(userId: Types.ObjectId, leadId: Types.Obj
     lead.ownerName = owner.name;
     lead.ownerTitle = owner.title;
   }
-  lead.apps = apps as never;
+  lead.apps = apps.map((a) => ({ ...a, confirmedByUser: a.confirmedByUser || undefined })) as never;
+  if (result.site) {
+    lead.siteType = result.site.type;
+    lead.siteTypeReasons = result.site.reasons as never;
+    lead.sitePages = result.site.pages;
+  }
   lead.contactsStatus = 'done';
   lead.contactsCheckedAt = new Date();
   await lead.save();
@@ -436,4 +515,21 @@ export async function findLeadContacts(userId: Types.ObjectId, leadId: Types.Obj
   if (applied) await logActivity(userId, leadId, 'contact_found', { email: applied.email, kind: applied.kind, source: applied.source }).catch(() => undefined);
   logger.info({ leadId: String(leadId), emails: result.candidates.length, phones: result.phones.length, apps: apps.length }, 'Contact discovery finished');
   return { candidates: result.candidates, applied, pagesChecked: result.pagesChecked.length, phones: result.phones, socials: result.socials, owner, apps };
+}
+
+/** The owner confirms that an app found by name is the business's own, or removes it for good. */
+export async function decideLeadApp(userId: Types.ObjectId, leadId: Types.ObjectId, input: { store: 'apple' | 'google'; appId: string; decision: 'confirm' | 'reject' }) {
+  const lead = await Lead.findOne({ _id: leadId, userId });
+  if (!lead) throw AppError.notFound('Lead not found.');
+  const app = (lead.apps ?? []).find((a) => a.store === input.store && a.appId === input.appId);
+  if (!app) throw AppError.notFound('That app is not on this lead.');
+  if (input.decision === 'confirm') {
+    app.match = 'confirmed';
+    app.confirmedByUser = true;
+  } else {
+    lead.apps = (lead.apps ?? []).filter((a) => a !== app) as never;
+    lead.rejectedApps = [...new Set([...(lead.rejectedApps ?? []), `${input.store}:${input.appId}`])] as never;
+  }
+  await lead.save();
+  return lead.toObject();
 }

@@ -90,6 +90,7 @@ export interface LeadFilters {
   healthMin?: number;
   healthMax?: number;
   hasEmail?: boolean;
+  siteType?: 'landing' | 'app_landing' | 'website' | 'webapp';
   sort: 'createdAt' | 'businessName' | 'healthScore' | 'leadScore' | 'issueCount' | 'status' | 'lastActivityAt';
   order: 'asc' | 'desc';
   page: number;
@@ -110,6 +111,7 @@ export async function listLeads(userId: Types.ObjectId, f: LeadFilters) {
     filter.healthScore = { ...(f.healthMin !== undefined ? { $gte: f.healthMin } : {}), ...(f.healthMax !== undefined ? { $lte: f.healthMax } : {}) };
   }
   if (f.hasEmail !== undefined) filter.email = f.hasEmail ? { $ne: '' } : '';
+  if (f.siteType) filter.siteType = f.siteType;
 
   const sort: Record<string, 1 | -1> = { [f.sort]: f.order === 'asc' ? 1 : -1, _id: -1 };
   const [rows, total] = await Promise.all([

@@ -60,7 +60,7 @@ export interface DraftOptions {
 }
 
 /** Only the business's own apps (never a "possible" name match), and only what the store and reviews showed. */
-function appFacts(apps: { match?: string | null; name: string; store: string; rating?: number | null; problems: { text: string }[]; complaints?: { topic: string; count: number }[] | null; reviewsRead?: number | null }[]) {
+function appFacts(apps: { match?: string | null; name: string; store: string; rating?: number | null; problems: { text: string }[]; complaints?: { topic: string; count: number }[] | null; reviewsRead?: number | null; features?: { name: string }[] | null }[]) {
   const app = apps.find((a) => a.match !== 'possible' && (a.problems.length || a.complaints?.length));
   if (!app) return undefined;
   return {
@@ -69,6 +69,7 @@ function appFacts(apps: { match?: string | null; name: string; store: string; ra
     rating: app.rating ?? null,
     problems: app.problems.map((p) => p.text),
     userComplaints: (app.complaints ?? []).map((c) => `${c.topic} (${c.count} of ${app.reviewsRead ?? 0} recent reviews)`),
+    features: (app.features ?? []).map((f) => f.name),
   };
 }
 

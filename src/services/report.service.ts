@@ -58,11 +58,14 @@ export interface ReportApp {
   rating?: number;
   ratingCount?: number;
   lastUpdated?: Date;
+  releasedAt?: Date;
   problems: { severity: 'critical' | 'warning' | 'info'; text: string }[];
   complaints: { topic: string; count: number; quote: string }[];
   reviewsRead: number;
   designIssues: { severity: 'critical' | 'warning' | 'info'; text: string }[];
   summary: string;
+  /** What the app offers, from its store description */
+  features?: { name: string; note?: string }[];
 }
 
 const safeColor = (c: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : '#f59e0b');
@@ -91,10 +94,12 @@ function appsSection(apps: ReportApp[]): string {
     const facts = [
       esc(a.store),
       a.rating !== undefined ? `Rated ${a.rating.toFixed(1)} / 5${a.ratingCount ? ` (${a.ratingCount.toLocaleString('en-US')} ratings)` : ''}` : 'No ratings yet',
+      a.releasedAt ? `First published ${a.releasedAt.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}` : '',
       a.lastUpdated ? `Last updated ${a.lastUpdated.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '',
     ].filter(Boolean);
     return `<h3 style="margin-bottom:4px">${esc(a.name || 'Your app')}</h3><p style="margin-top:0;color:#52525b">${facts.join(' · ')}</p>
       ${a.summary ? `<div class="sum">${esc(a.summary)}</div>` : ''}
+      ${a.features?.length ? `<h4>What the app offers today</h4><ul class="help">${a.features.map((f) => `<li><b>${esc(f.name)}</b>${f.note ? ` — ${esc(f.note)}` : ''}</li>`).join('')}</ul>` : ''}
       ${a.problems.length ? `<h4>From the store listing</h4>${findings(a.problems)}` : ''}
       ${a.complaints.length ? `<h4>What users complain about (${a.reviewsRead} recent reviews read)</h4><ul class="help">${a.complaints.map((c) => `<li><b>${esc(c.topic)}</b> (${c.count} ${c.count === 1 ? 'review' : 'reviews'}): “${esc(c.quote)}”</li>`).join('')}</ul>` : ''}
       ${a.designIssues.length ? `<h4>Design, from the store screenshots</h4>${findings(a.designIssues)}` : ''}`;
@@ -260,18 +265,20 @@ export async function buildReportData(userId: Types.ObjectId, leadId: Types.Obje
     siteDown: !!audit.siteDown,
     screenshots: { desktop: desktop ? await dataUri(desktop.file) : undefined, mobile: mobile ? await dataUri(mobile.file) : undefined },
     apps: (lead.apps ?? [])
-      .filter((a) => a.match !== 'possible' && (a.problems.length || a.complaints?.length || a.designIssues?.length))
+      .filter((a) => a.match !== 'possible' && (a.problems.length || a.complaints?.length || a.designIssues?.length || a.features?.length))
       .map((a) => ({
         name: a.name,
         store: a.store === 'apple' ? 'App Store' : 'Google Play',
         rating: a.rating ?? undefined,
         ratingCount: a.ratingCount ?? undefined,
         lastUpdated: a.lastUpdated ?? undefined,
+        releasedAt: a.releasedAt ?? undefined,
         problems: a.problems.map((p) => ({ severity: p.severity, text: p.text })),
         complaints: (a.complaints ?? []).map((c) => ({ topic: c.topic, count: c.count, quote: c.quote })),
         reviewsRead: a.reviewsRead ?? 0,
         designIssues: (a.designIssues ?? []).map((p) => ({ severity: p.severity, text: p.text })),
         summary: a.feedbackSummary ?? '',
+        features: (a.features ?? []).map((f) => ({ name: f.name, note: f.note ?? undefined })),
       })),
   };
   return { data, lead, audit };

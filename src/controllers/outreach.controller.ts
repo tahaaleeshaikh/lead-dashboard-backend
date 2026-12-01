@@ -13,7 +13,7 @@ import { Lead } from '../models/lead.js';
 import { Report } from '../models/report.js';
 import { aiAvailable } from '../services/analysis.service.js';
 import { queueAnalysis } from '../services/audit.service.js';
-import { findLeadContacts } from '../services/contacts.service.js';
+import { decideLeadApp, findLeadContacts } from '../services/contacts.service.js';
 import * as emails from '../services/email.service.js';
 import { generateReport, removeReportFile } from '../services/report.service.js';
 
@@ -33,6 +33,15 @@ export async function aiStatus(req: Request, res: Response) {
 // ---- contacts ----
 export async function findContacts(req: Request, res: Response) {
   ok(res, await findLeadContacts(uid(req), idParam(req)));
+}
+
+const appDecisionSchema = z
+  .object({ store: z.enum(['apple', 'google']), appId: z.string().trim().min(1).max(200), decision: z.enum(['confirm', 'reject']) })
+  .strict();
+
+/** The owner confirms an app found by name ("it is theirs") or removes it ("not theirs"). */
+export async function decideApp(req: Request, res: Response) {
+  ok(res, dto(await decideLeadApp(uid(req), idParam(req), body(req, appDecisionSchema))));
 }
 
 // ---- reports ----
