@@ -20,7 +20,7 @@ export interface RawPlace {
   userRatingCount?: number;
   /** Map position (Google field "location"; filled from Serper latitude/longitude) */
   location?: { latitude: number; longitude: number };
-  /** Business categories, for example ["Restaurant", "North Indian restaurant"]. Filled by Serper; not requested from Google. */
+  /** Business categories: Serper gives ["Restaurant", "North Indian restaurant"], Google gives ["indian_restaurant", "restaurant"]. */
   types?: string[];
 }
 
@@ -35,6 +35,7 @@ const FIELD_MASK = [
   'places.rating',
   'places.userRatingCount',
   'places.location',
+  'places.types',
   'nextPageToken',
 ].join(',');
 

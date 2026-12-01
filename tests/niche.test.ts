@@ -36,9 +36,9 @@ describe('countryCode', () => {
 
 describe('niche matching', () => {
   it('builds stems that survive plurals and typos', () => {
-    expect(nicheStems('Restaurant')).toEqual(['rest']);
+    expect(nicheStems('Restaurant')).toEqual(['rest', 'eate', 'bist', 'dine', 'dhab']);
     expect(nicheStems('Restraunt')).toEqual(['rest']);
-    expect(nicheStems('dental clinics')).toEqual(['dent']);
+    expect(nicheStems('dental clinics')).toEqual(['dent', 'orth']);
     expect(nicheStems('Real estate agency')).toEqual(['real', 'esta']);
   });
 
@@ -50,29 +50,34 @@ describe('niche matching', () => {
     expect(matchesNiche(place('4', 'Dr Smile', ['Dental clinic']), nicheStems('dentist'))).toBe(true);
   });
 
-  it('drops places of other kinds and keeps places without categories', () => {
+  it('keeps only places of the niche; one without a category needs the niche in its name', () => {
     const places = [
       place('a', 'Karim', ['Restaurant']),
       place('b', 'Haldiram', ['Sweet shop']),
       place('c', 'Taj Palace', ['Hotel']),
       place('d', 'Indian Accent', ['Fine dining restaurant', 'Restaurant']),
       place('e', 'No Category Place'),
+      place('f', 'Spice Restaurant'),
+      place('g', 'Game Zone Arcade', ['Video arcade']),
     ];
     const keep = nicheFilter(places, 'Restaurant');
-    expect(places.filter(keep).map((p) => p.id)).toEqual(['a', 'd', 'e']);
+    expect(places.filter(keep).map((p) => p.id)).toEqual(['a', 'd', 'f']);
     const out = selectCandidates(places, filters, [], 10, 'Restaurant');
-    expect(out.map((c) => c.placeId)).toEqual(['a', 'd', 'e']);
+    expect(out.map((c) => c.placeId)).toEqual(['a', 'd', 'f']);
   });
 
-  it('does not filter when the niche does not map to categories', () => {
+  it('understands other words for the same niche, and nothing else', () => {
     const places = [place('a', 'Alpha', ['Lawyer']), place('b', 'Beta', ['Law firm']), place('c', 'Gamma', ['Notary public'])];
-    expect(selectCandidates(places, filters, [], 10, 'legal consultants').map((c) => c.placeId)).toEqual(['a', 'b', 'c']);
+    expect(selectCandidates(places, filters, [], 10, 'legal consultants').map((c) => c.placeId)).toEqual(['a', 'b']);
+    expect(selectCandidates(places, filters, [], 10, 'lawyer').map((c) => c.placeId)).toEqual(['a', 'b']);
+    // Google gives snake_case categories
+    expect(matchesNiche(place('g', 'Smile', ['dental_clinic', 'health']), nicheStems('dentist'))).toBe(true);
   });
 
-  it('keeps old behaviour when no niche is given or no categories exist (Google Places)', () => {
+  it('never fills results with places that have no category when a niche is given', () => {
     const places = [place('a', 'Alpha'), place('b', 'Beta')];
-    expect(selectCandidates(places, filters, [], 10, 'restaurant')).toHaveLength(2);
-    expect(selectCandidates([place('x', 'X', ['Hotel'])], filters, [], 10)).toHaveLength(1);
+    expect(selectCandidates(places, filters, [], 10, 'restaurant')).toHaveLength(0);
+    expect(selectCandidates([place('x', 'X', ['Hotel'])], filters, [], 10)).toHaveLength(1); // no niche: no filter
   });
 });
 

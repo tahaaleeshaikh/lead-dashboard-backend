@@ -44,6 +44,7 @@ const PAGES: Record<string, unknown> = {
     places: Array.from({ length: 20 }, (_, i) => ({
       id: `p${i}`,
       displayName: { text: `Clinic ${i}` },
+      types: ['dentist', 'health'],
       formattedAddress: `Street ${i}`,
       websiteUri: i % 4 === 0 ? undefined : `https://clinic${i}.example/?utm_source=x`,
       internationalPhoneNumber: `+92 300 000${String(i).padStart(4, '0')}`,
@@ -55,6 +56,7 @@ const PAGES: Record<string, unknown> = {
     places: Array.from({ length: 20 }, (_, i) => ({
       id: `q${i}`,
       displayName: { text: `Dental ${i}` },
+      types: ['dental_clinic'],
       websiteUri: `https://dental${i}.example/`,
       rating: 4,
     })),
@@ -75,7 +77,11 @@ beforeAll(async () => {
         return new Response(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } }), { status: 400 });
       }
       const body = JSON.parse(String(init?.body));
-      return new Response(JSON.stringify(PAGES[body.pageToken ?? 'first']), { status: 200 });
+      // Real addresses name the city that was searched ("dentist in Lahore, Pakistan").
+      const city = /in (.+?),/.exec(body.textQuery)?.[1] ?? '';
+      const pageData = PAGES[body.pageToken ?? 'first'] as { places: { formattedAddress?: string }[]; nextPageToken?: string };
+      const withCity = { ...pageData, places: pageData.places.map((p) => ({ ...p, formattedAddress: `${p.formattedAddress ?? 'Main Road'}, ${city}` })) };
+      return new Response(JSON.stringify(withCity), { status: 200 });
     }
     if (url === 'https://google.serper.dev/places') {
       serperCalls++;
@@ -90,7 +96,7 @@ beforeAll(async () => {
         page <= 8
           ? Array.from({ length: 10 }, (_, i) => ({
               title: `Serper Clinic ${tag}${i}`,
-              address: `Road ${i}`,
+              address: `Road ${i}, ${/in (.+?),/.exec(body.q)?.[1] ?? ''}`,
               // a few results have no website, like real data
               website: page > 1 && i === 9 ? undefined : `https://serper${tag}${i}.example/`,
               phoneNumber: '0300 0000000',

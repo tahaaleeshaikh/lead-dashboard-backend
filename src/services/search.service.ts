@@ -7,6 +7,7 @@ import { Lead } from '../models/lead.js';
 import { Search } from '../models/search.js';
 import { enqueueAudits } from './audit.service.js';
 import { createLead } from './leads.service.js';
+import { checkWebsite, type WebsiteVerdict } from './websiteCheck.service.js';
 import { estimateRequests, hasCachedQuery, searchPlaces, type RawPlace } from './places.service.js';
 import { requireKey } from './settings.service.js';
 
@@ -97,8 +98,33 @@ export function nicheStems(niche: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 3 && !NICHE_STOPWORDS.has(w));
-  return [...new Set(words.map((w) => w.slice(0, 4)))];
+  const extra = words.flatMap((w) => NICHE_SYNONYMS[w] ?? NICHE_SYNONYMS[w.replace(/s$/, '')] ?? []);
+  return [...new Set([...words, ...extra].map((w) => w.slice(0, 4)))];
 }
+
+/** Other words Google uses for the same kind of business, so a niche typed one way still finds them. */
+const NICHE_SYNONYMS: Record<string, string[]> = {
+  lawyer: ['law', 'attorney', 'legal', 'advocate', 'solicitor'],
+  advocate: ['law', 'attorney', 'legal', 'lawyer'],
+  attorney: ['law', 'lawyer', 'legal'],
+  legal: ['law', 'lawyer', 'attorney', 'advocate'],
+  doctor: ['physician', 'medical', 'clinic'],
+  dentist: ['dental', 'orthodontist'],
+  dental: ['dentist', 'orthodontist'],
+  restaurant: ['restaurant', 'eatery', 'bistro', 'diner', 'dhaba'],
+  cafe: ['coffee', 'cafe'],
+  coffee: ['cafe', 'coffee'],
+  gym: ['fitness', 'gym'],
+  salon: ['salon', 'beauty', 'hair', 'barber'],
+  barber: ['barber', 'salon', 'hair'],
+  mechanic: ['auto', 'car repair', 'garage', 'mechanic'],
+  realtor: ['real estate', 'realtor', 'property'],
+  plumber: ['plumb'],
+  pharmacy: ['pharmacy', 'chemist', 'drug'],
+  hotel: ['hotel', 'resort', 'inn', 'lodge'],
+  school: ['school', 'academy'],
+  bakery: ['bakery', 'cake', 'pastry'],
+};
 
 /** True when one of the place's categories (or its name) contains a word starting with a niche stem. */
 export function matchesNiche(p: RawPlace, stems: string[]): boolean {
@@ -107,21 +133,15 @@ export function matchesNiche(p: RawPlace, stems: string[]): boolean {
   return words.some((w) => stems.some((s) => w.startsWith(s)));
 }
 
-/** Below this share of matching places the niche is worded unlike Google's categories, so it is not used as a filter. */
-const NICHE_MIN_SHARE = 0.2;
-
 /**
- * Keeps only places whose category fits the niche (search APIs fill later result pages with
- * nearby businesses of other kinds: hotels, sweet shops, banquet halls...). Places without
- * categories are kept, and so is everything when the niche does not map to categories at all.
+ * Keeps only places whose category or name fits the niche. Search APIs fill later result pages
+ * with nearby businesses of other kinds (hotels, sweet shops, game zones...); those never pass.
+ * A place without a category passes only when its name says the niche.
  */
-export function nicheFilter(places: RawPlace[], niche: string | undefined): (p: RawPlace) => boolean {
+export function nicheFilter(_places: RawPlace[], niche: string | undefined): (p: RawPlace) => boolean {
   const stems = niche ? nicheStems(niche) : [];
-  const typed = places.filter((p) => p.types?.length);
-  if (stems.length === 0 || typed.length === 0) return () => true;
-  const hits = typed.filter((p) => matchesNiche(p, stems)).length;
-  if (hits / typed.length < NICHE_MIN_SHARE) return () => true;
-  return (p) => !p.types?.length || matchesNiche(p, stems);
+  if (stems.length === 0) return () => true;
+  return (p) => matchesNiche(p, stems);
 }
 
 const plain = (s: string) =>
@@ -132,22 +152,45 @@ const plain = (s: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+/** Old and new names of the same city, so "Bangalore" also accepts addresses that say "Bengaluru". */
+const CITY_ALIASES: string[][] = [
+  ['bangalore', 'bengaluru'],
+  ['bombay', 'mumbai'],
+  ['madras', 'chennai'],
+  ['calcutta', 'kolkata'],
+  ['gurgaon', 'gurugram'],
+  ['mysore', 'mysuru'],
+  ['poona', 'pune'],
+  ['baroda', 'vadodara'],
+  ['trivandrum', 'thiruvananthapuram'],
+  ['cochin', 'kochi'],
+  ['benares', 'varanasi'],
+  ['allahabad', 'prayagraj'],
+  ['delhi', 'new delhi'],
+  ['lyallpur', 'faisalabad'],
+  ['nyc', 'new york'],
+];
+
+function cityNames(cityPlain: string): string[] {
+  const group = CITY_ALIASES.find((g) => g.includes(cityPlain));
+  return group ? group : [cityPlain];
+}
+
 /**
- * Keeps only places whose address names the searched city (later result pages drift to nearby
- * cities). Places without an address are kept, and so is everything when too few addresses name
- * the city (the city is spelled differently from the addresses, e.g. "Bangalore" / "Bengaluru").
+ * Keeps only places whose address names the searched city (or another name of it). A place
+ * without an address passes here and is then judged by its map position (geoFilter).
  */
-export function cityFilter(places: RawPlace[], city: string | undefined): (p: RawPlace) => boolean {
+export function cityFilter(_places: RawPlace[], city: string | undefined): (p: RawPlace) => boolean {
   const c = city ? plain(city) : '';
-  const addressed = places.filter((p) => p.formattedAddress?.trim());
-  if (!c || addressed.length === 0) return () => true;
-  const hits = addressed.filter((p) => addressNamesCity(p, c)).length;
-  if (hits / addressed.length < NICHE_MIN_SHARE) return () => true;
+  if (!c) return () => true;
   return (p) => !p.formattedAddress?.trim() || addressNamesCity(p, c);
 }
 
 /** cityPlain must already be passed through plain(). */
-const addressNamesCity = (p: RawPlace, cityPlain: string) => ` ${plain(p.formattedAddress ?? '')} `.includes(` ${cityPlain} `);
+const addressNamesCity = (p: RawPlace, cityPlain: string) => {
+  const address = ` ${plain(p.formattedAddress ?? '')} `;
+  return cityNames(cityPlain).some((n) => address.includes(` ${n} `));
+};
 
 /** Farthest a business may be from the centre of the city's results (covers large metro areas). */
 export const CITY_RADIUS_KM = 50;
@@ -283,13 +326,32 @@ export async function runSearch(userId: Types.ObjectId, input: SearchInput) {
   const query = buildQuery(input);
   const estimate = await estimateSearch(userId, input);
 
+  // Each website is opened once per search to drop expired domains (games, casinos) and unrelated sites.
+  const verdicts = new Map<string, WebsiteVerdict>();
+  const stems = nicheStems(input.niche);
+  const verified = async (candidates: Candidate[]) => {
+    const out: Candidate[] = [];
+    for (let i = 0; i < candidates.length && out.length < input.count; i += 6) {
+      const batch = candidates.slice(i, i + 6);
+      await Promise.all(
+        batch.map(async (c) => {
+          if (!c.websiteUrl || verdicts.has(c.websiteUrl)) return;
+          verdicts.set(c.websiteUrl, await checkWebsite(c.websiteUrl, { domain: c.domain, businessName: c.businessName, nicheStems: stems }));
+        }),
+      );
+      for (const c of batch) if (!c.websiteUrl || verdicts.get(c.websiteUrl)?.ok) out.push(c);
+    }
+    return out.slice(0, input.count);
+  };
+
   const { places, apiRequests, fromCache } = await searchPlaces(userId, apiKey, query, async (all) => {
     const existing = await loadExisting(userId, all);
-    return selectCandidates(all, input.filters, existing, input.count, input.niche, input.city).length >= input.count;
+    return (await verified(selectCandidates(all, input.filters, existing, Infinity, input.niche, input.city))).length >= input.count;
   }, { country: input.country });
 
   const existing = await loadExisting(userId, places);
-  const results = selectCandidates(places, input.filters, existing, input.count, input.niche, input.city);
+  const results = await verified(selectCandidates(places, input.filters, existing, Infinity, input.niche, input.city));
+  const rejectedWebsites = [...verdicts.values()].filter((v) => !v.ok).length;
   const cost = Number((apiRequests * env().PLACES_COST_PER_REQUEST).toFixed(4));
 
   const search = await Search.create({
@@ -306,7 +368,7 @@ export async function runSearch(userId: Types.ObjectId, input: SearchInput) {
     apiRequests,
     fromCache,
   });
-  return dto(search.toObject());
+  return { ...dto(search.toObject()), rejectedWebsites };
 }
 
 export async function listSearches(userId: Types.ObjectId, page: number, pageSize: number) {
