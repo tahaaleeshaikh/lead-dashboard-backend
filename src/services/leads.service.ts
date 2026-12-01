@@ -1,12 +1,13 @@
 import { Types } from 'mongoose';
 import { dto } from '../lib/dto.js';
+import { logger } from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 import { removeStoragePath } from '../lib/storage.js';
 import { escapeRegex, extractDomain, normalizeWebsiteUrl } from '../lib/url.js';
 import { Activity } from '../models/activity.js';
 import { Audit, Issue, Screenshot } from '../models/audit.js';
 import { Lead, LEAD_STATUSES, type LeadStatus } from '../models/lead.js';
-import { cancelAuditJobs } from '../jobs/queue.js';
+import { cancelAuditJobs, enqueueContactsJob } from '../jobs/queue.js';
 import { logActivity } from './activity.service.js';
 import { enqueueAudits } from './audit.service.js';
 
@@ -67,6 +68,8 @@ export async function createLead(userId: Types.ObjectId, input: NewLeadInput): P
       notes: input.notes ?? '',
     });
     await logActivity(userId, lead._id, 'lead_created', { source: input.placeId ? 'search' : 'manual' });
+    // Emails, phones, social profiles, owner and apps are found in the background.
+    await enqueueContactsJob(String(lead._id)).catch((err) => logger.warn({ err }, 'Could not queue contact discovery'));
     return { lead, created: true };
   } catch (e) {
     // Lost a race with a parallel request: return the winner

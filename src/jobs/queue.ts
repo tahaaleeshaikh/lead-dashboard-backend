@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { processAnalysisJob } from './analysisJob.js';
 import { processAuditJob } from './auditJob.js';
+import { processContactsJob } from './contactsJob.js';
 
 let agenda: Agenda | null = null;
 
@@ -34,6 +35,15 @@ export async function startQueue(mongoUri = env().MONGODB_URI): Promise<Agenda> 
       await processAnalysisJob(auditId);
     },
     { concurrency: 2, lockLimit: 2, lockLifetime: 5 * 60_000 },
+  );
+
+  agenda.define(
+    'findContacts',
+    async (job) => {
+      const { leadId } = job.attrs.data as { leadId: string };
+      await processContactsJob(leadId);
+    },
+    { concurrency: 3, lockLimit: 3, lockLifetime: 5 * 60_000 },
   );
 
   agenda.on('error', (err: unknown) => logger.error({ err }, 'Agenda error'));
@@ -67,4 +77,8 @@ export async function enqueueAnalysisJob(auditId: string, delayMs = 0): Promise<
   const a = requireAgenda();
   if (delayMs > 0) await a.schedule(new Date(Date.now() + delayMs), 'explainAudit', { auditId });
   else await a.now('explainAudit', { auditId });
+}
+
+export async function enqueueContactsJob(leadId: string): Promise<void> {
+  await requireAgenda().now('findContacts', { leadId });
 }

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Types } from 'mongoose';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
+import { countryCode } from '../lib/country.js';
 import { logger } from '../lib/logger.js';
 import { PlacesCache } from '../models/search.js';
 import { mapGoogleError, mapSerperError } from './keyTest.service.js';
@@ -17,6 +18,10 @@ export interface RawPlace {
   internationalPhoneNumber?: string;
   rating?: number;
   userRatingCount?: number;
+  /** Map position (Google field "location"; filled from Serper latitude/longitude) */
+  location?: { latitude: number; longitude: number };
+  /** Business categories, for example ["Restaurant", "North Indian restaurant"]. Filled by Serper; not requested from Google. */
+  types?: string[];
 }
 
 // Only the fields we need. A narrow mask keeps the request cheap.
@@ -29,24 +34,47 @@ const FIELD_MASK = [
   'places.internationalPhoneNumber',
   'places.rating',
   'places.userRatingCount',
+  'places.location',
   'nextPageToken',
 ].join(',');
 
 const PAGE_SIZE = 20;
 /** Text Search returns at most 60 results (3 pages). */
 export const MAX_PAGES = 3;
+/** Serper returns about 10 places per page, so it needs more pages to reach 50 leads after filters. */
+const SERPER_PAGE_SIZE = 10;
+const SERPER_MAX_PAGES = 10;
+
+function pageLimits(): { pageSize: number; maxPages: number } {
+  return placesProvider()?.provider === 'serper'
+    ? { pageSize: SERPER_PAGE_SIZE, maxPages: SERPER_MAX_PAGES }
+    : { pageSize: PAGE_SIZE, maxPages: MAX_PAGES };
+}
 const CACHE_DAYS = 30;
 
-export function cacheKey(query: string): string {
-  return crypto.createHash('sha1').update(query.trim().toLowerCase()).digest('hex');
+/** Where the search runs. country narrows Serper results to that country ("gl"). */
+export interface SearchScope {
+  country?: string;
+}
+
+/**
+ * Cache key of a query. Serper keys include the country code and a version, so results cached
+ * before Serper searches were localised (and before the /places "category" field was read) are not reused.
+ * Google keys are unchanged.
+ */
+export function cacheKey(query: string, scope: SearchScope = {}): string {
+  const q = query.trim().toLowerCase();
+  const raw = placesProvider()?.provider === 'serper' ? `serper:v3:${countryCode(scope.country ?? '') ?? ''}:${q}` : q;
+  return crypto.createHash('sha1').update(raw).digest('hex');
 }
 
 export function estimateRequests(count: number): number {
-  return Math.min(MAX_PAGES, Math.max(1, Math.ceil(count / PAGE_SIZE)));
+  const { pageSize, maxPages } = pageLimits();
+  return Math.min(maxPages, Math.max(1, Math.ceil(count / pageSize)));
 }
 
-export async function hasCachedQuery(query: string): Promise<boolean> {
-  return !!(await PlacesCache.exists({ key: cacheKey(query), expiresAt: { $gt: new Date() } }));
+export async function hasCachedQuery(query: string, scope: SearchScope = {}): Promise<boolean> {
+  return !!(await PlacesCache.exists({ key: cacheKey(query, scope), expiresAt: { $gt: new Date() } }));
 }
 
 interface SerperPlace {
@@ -54,21 +82,39 @@ interface SerperPlace {
   address?: string;
   rating?: number;
   ratingCount?: number;
+  latitude?: number;
+  longitude?: number;
   phoneNumber?: string;
   website?: string;
   cid?: string;
   placeId?: string;
+  /** Category returned by the /places endpoint, for example "Dental clinic" */
+  category?: string;
+  /** Main category (only returned by the /maps endpoint) */
+  type?: string;
+  /** All categories (only returned by the /maps endpoint) */
+  types?: string[];
 }
 
-/** Serper.dev Places search. The "page token" is simply the next page number. */
-async function fetchSerperPage(apiKey: string, query: string, pageToken?: string): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
+/**
+ * Serper.dev Places search. The "page token" is simply the next page number.
+ * gl makes Google search from inside the country (without it Serper searches as the United States,
+ * which returns fewer local businesses and more unrelated ones on later pages).
+ */
+async function fetchSerperPage(
+  apiKey: string,
+  query: string,
+  pageToken: string | undefined,
+  scope: SearchScope,
+): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
   const page = pageToken ? Number(pageToken) : 1;
+  const gl = countryCode(scope.country ?? '');
   let res: Response;
   try {
     res = await fetch('https://google.serper.dev/places', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'X-API-KEY': apiKey },
-      body: JSON.stringify({ q: query, page }),
+      body: JSON.stringify({ q: query, page, hl: 'en', ...(gl ? { gl } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {
@@ -89,13 +135,20 @@ async function fetchSerperPage(apiKey: string, query: string, pageToken?: string
       nationalPhoneNumber: p.phoneNumber,
       rating: p.rating,
       userRatingCount: p.ratingCount,
+      ...(typeof p.latitude === 'number' && typeof p.longitude === 'number' ? { location: { latitude: p.latitude, longitude: p.longitude } } : {}),
+      types: [...new Set([p.category, p.type, ...(p.types ?? [])].filter((t): t is string => !!t && !!t.trim()))],
     }))
     .filter((p) => p.id);
   return { places, nextPageToken: places.length > 0 ? String(page + 1) : undefined };
 }
 
-async function fetchPage(apiKey: string, query: string, pageToken?: string): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
-  if (placesProvider()?.provider === 'serper') return fetchSerperPage(apiKey, query, pageToken);
+async function fetchPage(
+  apiKey: string,
+  query: string,
+  pageToken: string | undefined,
+  scope: SearchScope,
+): Promise<{ places: RawPlace[]; nextPageToken?: string }> {
+  if (placesProvider()?.provider === 'serper') return fetchSerperPage(apiKey, query, pageToken, scope);
   let res: Response;
   try {
     res = await fetch('https://places.googleapis.com/v1/places:searchText', {
@@ -128,15 +181,16 @@ export interface PlacesResult {
 /**
  * Returns places for a query, served from the 30-day cache when possible.
  * Keeps fetching further pages (paid, budget-checked) until enough() says we have enough
- * candidates, the results are exhausted, or the 3-page maximum is reached.
+ * candidates, the results are exhausted, or the page maximum is reached (3 for Google, 10 for Serper).
  */
 export async function searchPlaces(
   userId: Types.ObjectId,
   apiKey: string,
   query: string,
   enough: (places: RawPlace[]) => Promise<boolean>,
+  scope: SearchScope = {},
 ): Promise<PlacesResult> {
-  const key = cacheKey(query);
+  const key = cacheKey(query, scope);
   const costPerRequest = env().PLACES_COST_PER_REQUEST;
   let cache = await PlacesCache.findOne({ key, expiresAt: { $gt: new Date() } });
   const hadCache = !!cache;
@@ -147,11 +201,12 @@ export async function searchPlaces(
   let pages = cache?.pages ?? 0;
   let exhausted = cache?.exhausted ?? false;
 
-  while (!(places.length > 0 && (await enough(places))) && !exhausted && pages < MAX_PAGES) {
+  const { maxPages } = pageLimits();
+  while (!(places.length > 0 && (await enough(places))) && !exhausted && pages < maxPages) {
     await assertBudget(userId, costPerRequest);
     let page;
     try {
-      page = await fetchPage(apiKey, query, pages === 0 ? undefined : token);
+      page = await fetchPage(apiKey, query, pages === 0 ? undefined : token, scope);
     } catch (err) {
       if (err instanceof AppError && err.message === 'PAGE_TOKEN_EXPIRED') {
         exhausted = true;

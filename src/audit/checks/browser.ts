@@ -485,3 +485,22 @@ export async function runBrowserChecks(url: string, auditId: string): Promise<Br
   });
   return { collector: c, screenshots, raw };
 }
+
+/** Opens a page in the shared browser and returns its HTML after scripts ran (for sites built with JavaScript). */
+export async function renderPageHtml(url: string, timeoutMs = 20_000): Promise<string> {
+  const browser = await getBrowser();
+  const context = await browser.newContext({
+    viewport: DESKTOP,
+    ignoreHTTPSErrors: true,
+    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 ${env().AUDIT_USER_AGENT}`,
+  });
+  try {
+    await installGuard(context);
+    const page = await context.newPage();
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => undefined);
+    return await page.content();
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}

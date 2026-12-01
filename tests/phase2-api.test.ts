@@ -16,6 +16,7 @@ vi.mock('../src/jobs/queue.js', () => ({
   enqueueAuditJob: vi.fn(async () => undefined),
   cancelAuditJobs: vi.fn(async () => undefined),
   enqueueAnalysisJob: vi.fn(async (id: string) => void queued.push(id)),
+  enqueueContactsJob: vi.fn(async () => undefined),
   startQueue: vi.fn(),
   stopQueue: vi.fn(),
 }));

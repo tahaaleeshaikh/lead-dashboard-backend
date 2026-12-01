@@ -17,6 +17,7 @@ const cancelled: string[] = [];
 vi.mock('../src/jobs/queue.js', () => ({
   enqueueAuditJob: vi.fn(async (id: string) => void queued.push(id)),
   cancelAuditJobs: vi.fn(async (ids: string[]) => void cancelled.push(...ids)),
+  enqueueContactsJob: vi.fn(async () => undefined),
   startQueue: vi.fn(),
   stopQueue: vi.fn(),
 }));
@@ -37,6 +38,7 @@ let bob: ApiClient;
 const realFetch = globalThis.fetch;
 let placesCalls = 0;
 let serperCalls = 0;
+let lastSerperBody: Record<string, unknown> = {};
 const PAGES: Record<string, unknown> = {
   first: {
     places: Array.from({ length: 20 }, (_, i) => ({
@@ -81,16 +83,22 @@ beforeAll(async () => {
         return new Response(JSON.stringify({ message: 'Unauthorized.', statusCode: 403 }), { status: 403 });
       }
       const body = JSON.parse(String(init?.body));
+      lastSerperBody = body;
+      const page: number = body.page;
+      const tag = page === 1 ? '' : `${page}-`;
       const places =
-        body.page === 1
+        page <= 8
           ? Array.from({ length: 10 }, (_, i) => ({
-              title: `Serper Clinic ${i}`,
+              title: `Serper Clinic ${tag}${i}`,
               address: `Road ${i}`,
-              website: `https://serper${i}.example/`,
+              // a few results have no website, like real data
+              website: page > 1 && i === 9 ? undefined : `https://serper${tag}${i}.example/`,
               phoneNumber: '0300 0000000',
               rating: 4.5,
               ratingCount: 12,
-              cid: `c${i}`,
+              cid: `c${tag}${i}`,
+              // the /places endpoint returns one "category" (not type/types); one unrelated business on page 1
+              category: page === 1 && i === 5 ? 'Pharmacy' : 'Dental clinic',
             }))
           : [];
       return new Response(JSON.stringify({ places }), { status: 200 });
@@ -545,10 +553,22 @@ describe('lead finder (Google Places)', () => {
       expect(r.status).toBe(201);
       expect(r.body.data.results).toHaveLength(10);
       expect(r.body.data.results[0]).toMatchObject({ placeId: 'c0', businessName: 'Serper Clinic 0', phone: '0300 0000000', websiteUrl: 'https://serper0.example/' });
-      expect(serperCalls).toBe(1);
+      // the pharmacy does not fit the "dentist" niche, so a second page is needed for 10 results
+      expect(r.body.data.results.map((c: { placeId: string }) => c.placeId)).not.toContain('c5');
+      expect(serperCalls).toBe(2);
+      // searches from inside the chosen country, in English
+      expect(lastSerperBody).toMatchObject({ q: 'dentist in Hyderabad, Pakistan', gl: 'pk', hl: 'en', page: 2 });
 
       const test = await alice.post('/settings/keys/test', { name: 'places' });
       expect(test.body.data.message).toMatch(/Serper API key works/);
+
+      serperCalls = 0;
+      const fifty = await bob.post('/searches', body({ city: 'Quetta', count: 50 }));
+      expect(fifty.status).toBe(201);
+      expect(fifty.body.data.results).toHaveLength(50);
+      expect(serperCalls).toBe(6); // 9 + 9 + 9 + 9 + 9 + 9 dentists with websites
+      const estimate = await bob.post('/searches/estimate', body({ city: 'Peshawar', count: 50 }));
+      expect(estimate.body.data.maxRequests).toBe(5);
 
       setServerKey('SERPER_API_KEY', 'BAD_SERPER');
       const bad = await bob.post('/searches', body({ city: 'Sukkur' }));

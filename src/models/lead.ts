@@ -21,6 +21,8 @@ const leadSchema = new Schema(
             email: { type: String, required: true },
             source: { type: String, default: '' },
             kind: { type: String, enum: ['found', 'verified', 'guessed'], required: true },
+            /** owner = contains the owner's name, generic = info@/sales@..., other = anything else */
+            role: { type: String, enum: ['owner', 'generic', 'other'] },
           },
           { _id: false },
         ),
@@ -28,7 +30,49 @@ const leadSchema = new Schema(
       default: [],
     },
     phone: { type: String, default: '' },
+    /** Other phone numbers found on the website */
+    phones: { type: [String], default: [] },
     whatsappUrl: { type: String, default: '' },
+    /** Business profiles linked from the website */
+    socials: {
+      facebook: { type: String },
+      instagram: { type: String },
+      linkedin: { type: String },
+      x: { type: String },
+      tiktok: { type: String },
+      youtube: { type: String },
+    },
+    /** Owner or founder named on the website (structured data or page text) */
+    ownerName: { type: String, default: '' },
+    ownerTitle: { type: String, default: '' },
+    /** Apps linked from the website, with store data and the problems found */
+    apps: {
+      type: [
+        new Schema(
+          {
+            store: { type: String, enum: ['apple', 'google'], required: true },
+            appId: { type: String, required: true },
+            url: { type: String, required: true },
+            name: { type: String, default: '' },
+            rating: { type: Number },
+            ratingCount: { type: Number },
+            lastUpdated: { type: Date },
+            version: { type: String },
+            available: { type: Boolean, default: true },
+            problems: {
+              type: [new Schema({ severity: { type: String, enum: ['critical', 'warning', 'info'], required: true }, text: { type: String, required: true } }, { _id: false })],
+              default: [],
+            },
+            checkedAt: { type: Date },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    /** Automatic contact discovery: '' = never run */
+    contactsStatus: { type: String, enum: ['', 'running', 'done', 'failed'], default: '' },
+    contactsCheckedAt: { type: Date },
     address: { type: String, default: '' },
     country: { type: String, default: '' },
     city: { type: String, default: '' },
