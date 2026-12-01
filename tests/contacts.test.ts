@@ -126,3 +126,87 @@ describe('email text boundaries', () => {
     expect(found).toEqual(['alvigha.food@gmail.com', 'marketing@xanders.pk']);
   });
 });
+
+describe('finding the business app by name', () => {
+  it('matches names on the identifying words', async () => {
+    const { namesMatch } = await import('../src/services/apps.service.js');
+    expect(namesMatch("Xander's", 'Xanders PK')).toBe(true);
+    expect(namesMatch('Smile Dental Clinic', 'Smile Dental')).toBe(true);
+    expect(namesMatch('Smile Dental Clinic', 'Xender: Transfer, Share Files')).toBe(false);
+    expect(namesMatch('The Restaurant', 'Any Restaurant App')).toBe(false); // nothing identifying left
+    expect(namesMatch('DH Dental', 'NBDHE Dental Hygiene Boards')).toBe(false); // "dh" is not a word of the app name
+    expect(namesMatch('Family Dental', 'FamilyDental')).toBe(true);
+    expect(namesMatch('Cheezious', 'Cheezious')).toBe(true);
+  });
+
+  it('confirms an app when the developer website or support email is the business domain', async () => {
+    const { developerMatches } = await import('../src/services/apps.service.js');
+    expect(developerMatches('foodpanda.com', 'https://www.foodpanda.com/')).toBe(true);
+    expect(developerMatches('smile.example', undefined, 'support@smile.example')).toBe(true);
+    expect(developerMatches('xanders.pk', 'https://v2.indolj.io/pages/privacy-policy')).toBe(false);
+  });
+});
+
+describe('user complaints from reviews', () => {
+  it('keeps only complaints quoted word for word from a real review, capped at the reviews read', async () => {
+    const { verifiedComplaints } = await import('../src/services/apps.service.js');
+    const reviews = [{ text: 'Login never works, I get an OTP error every time.' }, { text: 'Payment failed twice!' }];
+    const out = verifiedComplaints(
+      [
+        { topic: 'Login', count: 9, quote: '"I get an OTP error every time"' },
+        { topic: 'Crashes', count: 3, quote: 'The app crashes on start' }, // invented
+      ],
+      reviews,
+    );
+    expect(out).toEqual([{ topic: 'Login', count: 2, quote: '"I get an OTP error every time"' }]);
+  });
+
+  it('reads developer contact, review stars and screenshots from a Play page', async () => {
+    const { parsePlayPage } = await import('../src/services/apps.service.js');
+    const html = `<div>App support</div><a href="https://www.smile.example/">Website</a><a href="mailto:apps@smile.example">Email</a>
+      <div aria-label="Rated 2 stars out of five stars" role="img" class="iXRFPc"></div><div class="h3YV2d">Too slow &amp; crashes</div>
+      <img src="https://play-lh.googleusercontent.com/abc=w526-h296" alt="Screenshot image">`;
+    const p = parsePlayPage(html);
+    expect(p.developerWebsite).toBe('https://www.smile.example/');
+    expect(p.supportEmail).toBe('apps@smile.example');
+    expect(p.reviews).toEqual([{ rating: 2, text: 'Too slow & crashes' }]);
+    expect(p.screenshots).toEqual(['https://play-lh.googleusercontent.com/abc=w720']);
+  });
+});
+
+describe('report app section', () => {
+  it('shows the app findings and user complaints', async () => {
+    const { renderReportHtml } = await import('../src/services/report.service.js');
+    const html = renderReportHtml({
+      agency: { name: 'Agency', logoUrl: '', brandColor: '#4f46e5', website: '', address: '', email: '', phone: '', services: [] },
+      business: { name: 'Smile', website: 'https://smile.example' },
+      healthScore: 70,
+      scores: {},
+      summary: '',
+      priorities: [],
+      issues: [],
+      note: '',
+      auditedAt: null,
+      siteDown: false,
+      screenshots: {},
+      apps: [
+        {
+          name: 'Smile App',
+          store: 'Google Play',
+          rating: 3.1,
+          ratingCount: 40,
+          problems: [{ severity: 'critical', text: 'The app is rated 3.1 out of 5.' }],
+          complaints: [{ topic: 'Login', count: 4, quote: 'OTP never arrives' }],
+          reviewsRead: 20,
+          designIssues: [{ severity: 'warning', text: 'Text on the menu screen is very small.' }],
+          summary: 'Users mostly struggle to log in.',
+        },
+      ],
+    });
+    expect(html).toContain('Your mobile app');
+    expect(html).toContain('Rated 3.1 / 5 (40 ratings)');
+    expect(html).toContain('What users complain about (20 recent reviews read)');
+    expect(html).toContain('OTP never arrives');
+    expect(html).toContain('Text on the menu screen is very small.');
+  });
+});

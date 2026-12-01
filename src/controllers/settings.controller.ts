@@ -19,7 +19,7 @@ const profileSchema = z
   .object({
     agencyName: z.string().trim().max(120),
     logoUrl: httpUrlOrEmpty,
-    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #4f46e5'),
+    brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #f59e0b'),
     signature: z.string().max(2000),
     website: httpUrlOrEmpty,
     address: z.string().trim().max(300),

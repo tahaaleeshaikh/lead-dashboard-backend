@@ -8,7 +8,7 @@ const settingsSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     agencyName: { type: String, default: '' },
     logoUrl: { type: String, default: '' },
-    brandColor: { type: String, default: '#4f46e5' },
+    brandColor: { type: String, default: '#f59e0b' },
     signature: { type: String, default: '' },
     website: { type: String, default: '' },
     address: { type: String, default: '' },

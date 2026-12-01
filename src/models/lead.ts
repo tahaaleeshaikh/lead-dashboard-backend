@@ -53,7 +53,11 @@ const leadSchema = new Schema(
             store: { type: String, enum: ['apple', 'google'], required: true },
             appId: { type: String, required: true },
             url: { type: String, required: true },
+            /** linked = the website links to it; confirmed = found by name and the developer is the business; possible = only the name matches */
+            match: { type: String, enum: ['linked', 'confirmed', 'possible'], default: 'linked' },
             name: { type: String, default: '' },
+            developer: { type: String },
+            supportEmail: { type: String },
             rating: { type: Number },
             ratingCount: { type: Number },
             lastUpdated: { type: Date },
@@ -63,6 +67,16 @@ const leadSchema = new Schema(
               type: [new Schema({ severity: { type: String, enum: ['critical', 'warning', 'info'], required: true }, text: { type: String, required: true } }, { _id: false })],
               default: [],
             },
+            reviewsRead: { type: Number },
+            complaints: {
+              type: [new Schema({ topic: { type: String, required: true }, count: { type: Number, required: true }, quote: { type: String, required: true } }, { _id: false })],
+              default: undefined,
+            },
+            designIssues: {
+              type: [new Schema({ severity: { type: String, enum: ['critical', 'warning', 'info'], required: true }, text: { type: String, required: true } }, { _id: false })],
+              default: undefined,
+            },
+            feedbackSummary: { type: String },
             checkedAt: { type: Date },
           },
           { _id: false },

@@ -59,6 +59,19 @@ export interface DraftOptions {
   language: (typeof LANGUAGES)[number];
 }
 
+/** Only the business's own apps (never a "possible" name match), and only what the store and reviews showed. */
+function appFacts(apps: { match?: string | null; name: string; store: string; rating?: number | null; problems: { text: string }[]; complaints?: { topic: string; count: number }[] | null; reviewsRead?: number | null }[]) {
+  const app = apps.find((a) => a.match !== 'possible' && (a.problems.length || a.complaints?.length));
+  if (!app) return undefined;
+  return {
+    name: app.name,
+    store: app.store === 'apple' ? 'App Store' : 'Google Play',
+    rating: app.rating ?? null,
+    problems: app.problems.map((p) => p.text),
+    userComplaints: (app.complaints ?? []).map((c) => `${c.topic} (${c.count} of ${app.reviewsRead ?? 0} recent reviews)`),
+  };
+}
+
 export async function createDraft(userId: Types.ObjectId, leadId: Types.ObjectId, opts: DraftOptions) {
   const lead = await Lead.findOne({ _id: leadId, userId });
   if (!lead) throw AppError.notFound('Lead not found.');
@@ -76,6 +89,7 @@ export async function createDraft(userId: Types.ObjectId, leadId: Types.ObjectId
     summary: audit.ai?.summary || undefined,
     agencyName: settings?.agencyName || 'our agency',
     reportAttached: true,
+    mobileApp: appFacts(lead.apps ?? []),
   };
   const user = `Write the email.\nLanguage: ${LANGUAGE_NAME[opts.language]}\nTone: ${TONE_RULE[opts.tone]}\n\nAudit facts (JSON):\n${JSON.stringify(facts)}`;
 

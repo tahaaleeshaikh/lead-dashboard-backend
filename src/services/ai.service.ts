@@ -16,6 +16,8 @@ export interface AiCallInput {
   system: string;
   user: string;
   maxTokens: number;
+  /** Public image URLs shown to the model with the text (for example app store screenshots) */
+  images?: string[];
   /** Short label for the usage log, never the content */
   note: string;
 }
@@ -82,7 +84,12 @@ export async function callAi(i: AiCallInput): Promise<{ text: string; model: str
               response_format: { type: 'json_object' },
               messages: [
                 { role: 'system', content: i.system },
-                { role: 'user', content: i.user },
+                {
+                  role: 'user',
+                  content: i.images?.length
+                    ? [{ type: 'text', text: i.user }, ...i.images.map((url) => ({ type: 'image_url', image_url: { url, detail: 'low' } }))]
+                    : i.user,
+                },
               ],
             }),
             signal,
@@ -90,7 +97,17 @@ export async function callAi(i: AiCallInput): Promise<{ text: string; model: str
         : await fetch(`${env().ANTHROPIC_BASE_URL}/v1/messages`, {
             method: 'POST',
             headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-            body: JSON.stringify({ model, max_tokens: i.maxTokens, system: i.system, messages: [{ role: 'user', content: i.user }] }),
+            body: JSON.stringify({
+              model,
+              max_tokens: i.maxTokens,
+              system: i.system,
+              messages: [
+                {
+                  role: 'user',
+                  content: i.images?.length ? [...i.images.map((url) => ({ type: 'image', source: { type: 'url', url } })), { type: 'text', text: i.user }] : i.user,
+                },
+              ],
+            }),
             signal,
           });
   } catch (err) {

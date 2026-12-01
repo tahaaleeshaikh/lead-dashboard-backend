@@ -8,6 +8,7 @@ import { Lead } from '../models/lead.js';
 import { Report } from '../models/report.js';
 import { Settings } from '../models/settings.js';
 import { logActivity } from './activity.service.js';
+import { brandColorOf } from './settings.service.js';
 
 const esc = (s: unknown) =>
   String(s ?? '')
@@ -47,9 +48,24 @@ export interface ReportData {
   auditedAt: Date | null;
   siteDown: boolean;
   screenshots: { desktop?: string; mobile?: string };
+  /** The business's own apps (linked from the website or confirmed by the developer's website) */
+  apps?: ReportApp[];
 }
 
-const safeColor = (c: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : '#4f46e5');
+export interface ReportApp {
+  name: string;
+  store: string;
+  rating?: number;
+  ratingCount?: number;
+  lastUpdated?: Date;
+  problems: { severity: 'critical' | 'warning' | 'info'; text: string }[];
+  complaints: { topic: string; count: number; quote: string }[];
+  reviewsRead: number;
+  designIssues: { severity: 'critical' | 'warning' | 'info'; text: string }[];
+  summary: string;
+}
+
+const safeColor = (c: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : '#f59e0b');
 
 function scoreColor(n: number) {
   return n < 50 ? '#b91c1c' : n < 80 ? '#b45309' : '#15803d';
@@ -63,6 +79,28 @@ function evidenceText(v: unknown): string {
   } catch {
     return '';
   }
+}
+
+function appsSection(apps: ReportApp[]): string {
+  if (!apps.length) return '';
+  const findings = (list: ReportApp['problems']) =>
+    list
+      .map((p) => `<div class="issue"><div class="sev" style="color:${SEV_COLOR[p.severity]};border-color:${SEV_COLOR[p.severity]}">${SEV_LABEL[p.severity]}</div><div class="issue-main"><p style="margin:0">${esc(p.text)}</p></div></div>`)
+      .join('');
+  const block = (a: ReportApp) => {
+    const facts = [
+      esc(a.store),
+      a.rating !== undefined ? `Rated ${a.rating.toFixed(1)} / 5${a.ratingCount ? ` (${a.ratingCount.toLocaleString('en-US')} ratings)` : ''}` : 'No ratings yet',
+      a.lastUpdated ? `Last updated ${a.lastUpdated.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '',
+    ].filter(Boolean);
+    return `<h3 style="margin-bottom:4px">${esc(a.name || 'Your app')}</h3><p style="margin-top:0;color:#52525b">${facts.join(' · ')}</p>
+      ${a.summary ? `<div class="sum">${esc(a.summary)}</div>` : ''}
+      ${a.problems.length ? `<h4>From the store listing</h4>${findings(a.problems)}` : ''}
+      ${a.complaints.length ? `<h4>What users complain about (${a.reviewsRead} recent reviews read)</h4><ul class="help">${a.complaints.map((c) => `<li><b>${esc(c.topic)}</b> (${c.count} ${c.count === 1 ? 'review' : 'reviews'}): “${esc(c.quote)}”</li>`).join('')}</ul>` : ''}
+      ${a.designIssues.length ? `<h4>Design, from the store screenshots</h4>${findings(a.designIssues)}` : ''}`;
+  };
+  return `<div class="page" style="padding:0 40px"><h2>Your mobile app</h2>${apps.map(block).join('')}
+    <p style="color:#71717a;font-size:10px;margin-top:12px">App findings come from the public App Store / Google Play listing and its recent user reviews.</p></div>`;
 }
 
 /** Pure: renders the report HTML. Only the data passed in is shown, nothing is invented. */
@@ -142,6 +180,7 @@ export function renderReportHtml(d: ReportData): string {
   </div>
   ${shots}
   <div class="page" style="padding:0 40px"><h2>Issues found (${d.issues.length})</h2>${grouped || '<p>No problems were found.</p>'}</div>
+  ${appsSection(d.apps ?? [])}
   <div class="page" style="padding:0 40px"><h2>How ${esc(d.agency.name)} can help</h2>
     ${d.agency.services.length ? `<ul class="help">${d.agency.services.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : '<p>We can fix the problems in this report and keep your website fast, secure and easy to find.</p>'}
     <div class="contact"><b>${esc(d.agency.name)}</b><br/>
@@ -194,7 +233,7 @@ export async function buildReportData(userId: Types.ObjectId, leadId: Types.Obje
     agency: {
       name: settings?.agencyName || 'Our agency',
       logoUrl: settings?.logoUrl ?? '',
-      brandColor: settings?.brandColor ?? '#4f46e5',
+      brandColor: brandColorOf(settings?.brandColor),
       website: settings?.website ?? '',
       address: settings?.address ?? '',
       email: settings?.contactEmail ?? '',
@@ -220,6 +259,20 @@ export async function buildReportData(userId: Types.ObjectId, leadId: Types.Obje
     auditedAt: audit.finishedAt ?? null,
     siteDown: !!audit.siteDown,
     screenshots: { desktop: desktop ? await dataUri(desktop.file) : undefined, mobile: mobile ? await dataUri(mobile.file) : undefined },
+    apps: (lead.apps ?? [])
+      .filter((a) => a.match !== 'possible' && (a.problems.length || a.complaints?.length || a.designIssues?.length))
+      .map((a) => ({
+        name: a.name,
+        store: a.store === 'apple' ? 'App Store' : 'Google Play',
+        rating: a.rating ?? undefined,
+        ratingCount: a.ratingCount ?? undefined,
+        lastUpdated: a.lastUpdated ?? undefined,
+        problems: a.problems.map((p) => ({ severity: p.severity, text: p.text })),
+        complaints: (a.complaints ?? []).map((c) => ({ topic: c.topic, count: c.count, quote: c.quote })),
+        reviewsRead: a.reviewsRead ?? 0,
+        designIssues: (a.designIssues ?? []).map((p) => ({ severity: p.severity, text: p.text })),
+        summary: a.feedbackSummary ?? '',
+      })),
   };
   return { data, lead, audit };
 }

@@ -12,7 +12,7 @@ const searchSchema = z
     country: z.string().trim().min(1, 'Choose a country').max(100),
     city: z.string().trim().min(1, 'Enter a city').max(100),
     niche: z.string().trim().min(2, 'Enter a niche, for example dentist').max(100),
-    count: z.union([z.literal(10), z.literal(20), z.literal(50)]),
+    count: z.number().int().refine((n) => n >= 5 && n <= 40 && n % 5 === 0, 'Choose 5 to 40 leads, in steps of 5'),
     filters: z
       .object({
         mustHaveWebsite: z.boolean().default(true),

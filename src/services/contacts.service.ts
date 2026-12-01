@@ -8,7 +8,9 @@ import { extractDomain } from '../lib/url.js';
 import { Lead } from '../models/lead.js';
 import { logActivity } from './activity.service.js';
 import { renderPageHtml } from '../audit/checks/browser.js';
-import { auditApps, parseAppLink, type AppInfo, type AppLink } from './apps.service.js';
+import { countryCode } from '../lib/country.js';
+import { aiAvailable } from './analysis.service.js';
+import { auditApps, findAppsByName, parseAppLink, type AppInfo, type AppLink } from './apps.service.js';
 
 export type Candidate = { email: string; source: string; kind: 'found' | 'verified' | 'guessed'; role?: EmailRole };
 
@@ -396,7 +398,12 @@ export async function findLeadContacts(userId: Types.ObjectId, leadId: Types.Obj
   let apps: AppInfo[];
   try {
     result = await discoverContacts(lead.websiteUrl, domain);
-    apps = await auditApps(result.apps);
+    const country = countryCode(lead.country) ?? 'us';
+    // Apps the website links to; when there are none, search the stores by the business name.
+    const candidates = result.apps.length
+      ? result.apps.map((a) => ({ ...a, match: 'linked' as const }))
+      : await findAppsByName({ businessName: lead.businessName, domain, country, userId, leadId });
+    apps = await auditApps(candidates, { country, domain, ai: aiAvailable() ? { userId, leadId } : null });
   } catch (e) {
     await Lead.updateOne({ _id: leadId }, { $set: { contactsStatus: 'failed', contactsCheckedAt: new Date() } });
     throw e;

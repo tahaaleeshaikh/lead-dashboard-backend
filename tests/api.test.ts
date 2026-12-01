@@ -446,8 +446,11 @@ describe('lead finder (Google Places)', () => {
   });
 
   it('estimates the cost before running', async () => {
-    const e = await alice.post('/searches/estimate', body({ city: 'Karachi', count: 50 }));
-    expect(e.body.data).toMatchObject({ cached: false, maxRequests: 3, estimatedCostUsd: 0.105, query: 'dentist in Karachi, Pakistan' });
+    const e = await alice.post('/searches/estimate', body({ city: 'Karachi', count: 40 }));
+    expect(e.body.data).toMatchObject({ cached: false, maxRequests: 2, estimatedCostUsd: 0.07, query: 'dentist in Karachi, Pakistan' });
+    // only 5 to 40, in steps of 5
+    for (const count of [0, 7, 45, 50]) expect((await alice.post('/searches/estimate', body({ count }))).status).toBe(422);
+    expect((await alice.post('/searches/estimate', body({ count: 5 }))).status).toBe(200);
   });
 
   it('returns real-shaped results with websites only, de-duplicated, and records the cost', async () => {
@@ -563,12 +566,12 @@ describe('lead finder (Google Places)', () => {
       expect(test.body.data.message).toMatch(/Serper API key works/);
 
       serperCalls = 0;
-      const fifty = await bob.post('/searches', body({ city: 'Quetta', count: 50 }));
-      expect(fifty.status).toBe(201);
-      expect(fifty.body.data.results).toHaveLength(50);
-      expect(serperCalls).toBe(6); // 9 + 9 + 9 + 9 + 9 + 9 dentists with websites
-      const estimate = await bob.post('/searches/estimate', body({ city: 'Peshawar', count: 50 }));
-      expect(estimate.body.data.maxRequests).toBe(5);
+      const forty = await bob.post('/searches', body({ city: 'Quetta', count: 40 }));
+      expect(forty.status).toBe(201);
+      expect(forty.body.data.results).toHaveLength(40); // exactly the number asked for
+      expect(serperCalls).toBe(5); // 9 + 9 + 9 + 9 + 9 dentists with websites
+      const estimate = await bob.post('/searches/estimate', body({ city: 'Peshawar', count: 40 }));
+      expect(estimate.body.data.maxRequests).toBe(4);
 
       setServerKey('SERPER_API_KEY', 'BAD_SERPER');
       const bad = await bob.post('/searches', body({ city: 'Sukkur' }));

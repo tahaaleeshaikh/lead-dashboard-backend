@@ -12,6 +12,11 @@ export const KEY_ENV_VARS: Record<KeyName, string> = {
   ai: 'OPENAI_API_KEY or ANTHROPIC_API_KEY',
 };
 
+/** The brand colour to use. The old default (indigo #4f46e5) became amber; a colour the user chose is kept. */
+export function brandColorOf(stored: string | null | undefined): string {
+  return !stored || stored.toLowerCase() === '#4f46e5' ? '#f59e0b' : stored;
+}
+
 export type PlacesProvider = 'google' | 'serper';
 
 /** Which business search service is used and its key. Google Places wins when its key exists, otherwise Serper.dev. */
@@ -87,7 +92,7 @@ export async function getSettings(userId: Types.ObjectId): Promise<SettingsView>
   return {
     agencyName: s.agencyName ?? '',
     logoUrl: s.logoUrl ?? '',
-    brandColor: s.brandColor ?? '#4f46e5',
+    brandColor: brandColorOf(s.brandColor),
     signature: s.signature ?? '',
     website: s.website ?? '',
     address: s.address ?? '',
