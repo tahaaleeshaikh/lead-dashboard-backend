@@ -596,6 +596,20 @@ describe('dashboard', () => {
     expect(r.status).toBe(200);
     expect(r.body.data.kpis.leadsFound).toBeGreaterThan(0);
     expect(r.body.data.leadsPerDay).toHaveLength(7);
+    const d = r.body.data;
+    expect(d.auditsPerDay).toHaveLength(7);
+    expect(d.emailsPerDay).toHaveLength(7);
+    expect(d.pipeline.map((p: { status: string }) => p.status)).toEqual(['new', 'audited', 'emailed', 'opened', 'replied', 'meeting', 'won', 'lost']);
+    const pipelineTotal = d.pipeline.reduce((n: number, p: { count: number }) => n + p.count, 0);
+    expect(pipelineTotal).toBe(d.reach.total);
+    expect(pipelineTotal).toBeGreaterThan(0);
+    expect(d.siteTypes.reduce((n: number, t: { count: number }) => n + t.count, 0)).toBe(d.reach.total);
+    expect(d.health).toEqual({ poor: expect.any(Number), fair: expect.any(Number), good: expect.any(Number) });
+    expect(Array.isArray(d.categoryScores)).toBe(true);
+    expect(d.outreach).toMatchObject({ emailsSent: expect.any(Number), contacted: expect.any(Number), replied: expect.any(Number), won: expect.any(Number) });
+    // Other users' leads never count.
+    const bobData = (await bob.get('/dashboard/overview?days=7')).body.data;
+    expect(bobData.reach.total).toBe(bobData.pipeline.reduce((n: number, p: { count: number }) => n + p.count, 0));
     expect((await alice.get('/dashboard/overview?from=2025-02-01&to=2025-01-01')).status).toBe(422);
   });
 });
